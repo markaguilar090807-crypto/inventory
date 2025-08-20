@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Inventory System</title>
+  <link rel="stylesheet" href="Styles.css">
+</head>
+<body>
+  <nav>
+    <a href="Home.html">Home</a>
+    <a href="Inventory.html">Inventory</a>
+  </nav>
+
+
+<div id="home" class="container">ODCI Inventory</div> 
+<div id="inventory" class="container "> 
+<select id="cabinetSelector" onchange="renderShelves()"> 
+<option value="cabinet 1">Cabinet A</option> 
+<option value="cabinet 2">Cabinet B</option> 
+<option value="ODCI File Shelf">ODCI File Shelf</option> 
+</select> 
+<input type="text" id="searchInput" placeholder="Search product..." 
+oninput="filterProducts()" 
+class="search-bar" > 
+<div id="shelves"></div> 
+</div> 
+<div id="addProductModal" class="modal">
+  <div class="modal-content"> 
+    <input type="text" id="productName" placeholder="Product Name"> 
+    <input type="text" id="productDescription" placeholder="Product Description"> 
+    <input type="number" id="productQty" placeholder="Qty" min="0"> 
+    <input type="text" id="Unit" placeholder="Unit (e.g. pcs, kg)">
+    <label class="file-label"> 
+      <div class="image-preview-box" 
+      onclick="document.getElementById('productImage').click()"> 
+      <img id="previewImage" src="https://via.placeholder.com/60" alt="Click to upload image"> 
+      <input id="productImage" type="file" style="display:none" accept="image/*"
+  onchange="handleImageChange(event, window.currentShelfKey, 'temp')">
+
+    </label> 
+    <p>
+    </p>
+    <button 
+    onclick="confirmAddProduct()">Add Product</button> 
+    <button 
+    onclick="closeModal()">Cancel</button>
+       </div> 
+      </div> 
+    </div>
+<footer>
+      <div id="Report" class = "Monthly Report"> 
+      <div class="Monthly_Report"> 
+      <button onclick="exportToExcel()">Export Monthly Report to Excel</button> 
+    </div> 
+  </div> 
+  <button onclick="clearInventory()">Clear All Data</button>
+</footer>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const cabinets = [
+  {
+    name: "cabinet 1",
+    shelves: ["shelf 1", "shelf 2", "shelf 3", "shelf 4", "shelf 5", "shelf 6"]
+  },
+  {
+    name: "cabinet 2",
+    shelves: ["shelf 1", "shelf 2", "shelf 3", "shelf 4", "shelf 5", "shelf 6"]
+  },
+  {
+    name: "ODCI File Shelf",
+    shelves: ["shelf 1", "shelf 2", "shelf 3", "shelf 4", "shelf 5", "shelf 6"]
+  }
+];
+
+let inventoryData = {};
+let shelfSortState = {};
+const PLACEHOLDER_IMG = "https://via.placeholder.com/150";
+
+const SUPABASE_URL = "https://kegqedntiqojartfrsgk.supabase.co";
+const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImtlZ3FlZG50aXFvamFydGZyc2drIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTQzNzcwODQsImV4cCI6MjA2OTk1MzA4NH0.PxJoOp1Vy-v6WFCO9n4iS_lItMLfL3jRKweJ4jWENJI";
+
+const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+function saveToLocalStorage() {
+  localStorage.setItem("inventoryData", JSON.stringify(inventoryData));
+  localStorage.setItem("shelfSortState", JSON.stringify(shelfSortState));
+}
+
+function applySortState() {
+  Object.keys(shelfSortState).forEach(shelf => {
+    sortShelf(shelf, shelfSortState[shelf]);
+  });
+}
+
+function getCabinetDisplayName(cabinetKey) {
+  switch (cabinetKey) {
+    case "cabinet 1": return "Cabinet A";
+    case "cabinet 2": return "Cabinet B";
+    case "ODCI File Shelf": return "ODCI File Shelf";
+    default: return cabinetKey;
+  }
+}
+
+function initializeShelves() {
+  cabinets.forEach(cab => {
+    cab.shelves.forEach(shelf => {
+      const key = `${cab.name}_${shelf}`;
+      if (!inventoryData[key]) inventoryData[key] = [];
+    });
+  });
+}
+
+function isOnline() {
+  return navigator.onLine;
+}
+
+async function loadSupabaseDataToLocal() {
+  const { data, error } = await supabaseClient
+    .from('inventory')
+    .select('*');
+
+  if (error) {
+    console.error("Error loading data from Supabase:", error.message);
+    return;
+  }
+
+  inventoryData = {};
+
+  data.forEach(item => {
+    const shelfKey = item.shelf;
+    if (!inventoryData[shelfKey]) {
+      inventoryData[shelfKey] = [];
+    }
+    inventoryData[shelfKey].push(item);
+  });
+
+  localStorage.setItem("inventory", JSON.stringify(inventoryData));
+
+  renderShelves();
+}
+
+async function loadAndRenderFromSupabase() {
+  const { data, error } = await supabaseClient
+    .from("inventory")
+    .select("*");
+
+  if (error) {
+    console.error("Error loading data from Supabase:", error.message);
+    return;
+  }
+
+  inventoryData = {};
+
+  data.forEach(item => {
+    const shelfKey = item.shelf;
+    if (!inventoryData[shelfKey]) inventoryData[shelfKey] = [];
+
+    inventoryData[shelfKey].push({
+      id: item.id,
+      name: item.name,
+      description: item.description,
+      qty: item.qty,
+      unit: item.unit,
+      image: item.image
+    });
+  });
+
+  renderShelves();
+}
+
+function openAddProductModal(shelfKey) {
+  window.currentShelfKey = shelfKey; 
+  const addProductModal = document.getElementById("addProductModal");
+  addProductModal.style.display = "flex"; 
+}
+
+function generateTempId() {
+  return 'temp_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+}
+
+async function confirmAddProduct() {
+  const shelf = window.currentShelfKey;
+  const name = document.getElementById("productName").value.trim();
+  const description = document.getElementById("productDescription").value.trim();
+  const qty = parseInt(document.getElementById("productQty").value, 10);
+  const unit = document.getElementById("Unit").value.trim();
+
+  let image = "";
+  const imageInput = document.getElementById("productImage"); 
+  if (imageInput && imageInput.files && imageInput.files[0]) {
+    image = await toBase64(imageInput.files[0]);
+  } else {
+    image = document.getElementById("previewImage").src;
+  }
+
+  if (!name || isNaN(qty) || qty < 0 || !unit) {
+    alert("Please enter valid product details.");
+    return;
+  }
+
+  let newProduct = {
+    shelf,
+    name,
+    description,
+    qty,
+    unit,
+    image
+  };
+
+  if (!inventoryData[shelf]) inventoryData[shelf] = [];
+
+  if (isOnline()) {
+    const { data, error } = await supabaseClient
+      .from("inventory")
+      .insert([newProduct])
+      .select(); 
+
+    if (error) {
+      console.error("Supabase insert error:", error.message);
+      newProduct.id = generateTempId();
+    } else {
+      newProduct = data[0]; 
+    }
+  } else {
+    newProduct.id = generateTempId();
+  }
+
+  inventoryData[shelf].push(newProduct);
+  saveToLocalStorage();
+  renderShelves();
+  closeModal();
+
+  if (isOnline()) await syncLocalToSupabase();
+}
+
+function closeModal() {
+  const addProductModal = document.getElementById("addProductModal");
+  addProductModal.style.display = "none"; 
+  document.getElementById("productName").value = "";
+  document.getElementById("productDescription").value = "";
+  document.getElementById("productQty").value = "";
+  document.getElementById("Unit").value = "";
+  document.getElementById("productImage").value = "";
+  document.getElementById("previewImage").src = "https://via.placeholder.com/60";
+}
+
+function toBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function deleteProductById(shelf, id) {
+  if (!inventoryData[shelf]) {
+    console.warn(`Shelf "${shelf}" does not exist.`);
+    return;
+  }
+
+  const index = inventoryData[shelf].findIndex(p => p.id === id);
+  if (index === -1) {
+    console.warn(`Product with id "${id}" not found in shelf "${shelf}".`);
+    return;
+  }
+
+  const productName = inventoryData[shelf][index].name;
+  const confirmDelete = confirm(`Are you sure you want to delete "${productName}"?`);
+  if (!confirmDelete) return; 
+
+  inventoryData[shelf].splice(index, 1);
+  saveToLocalStorage();
+  renderShelves();
+
+  if (isOnline()) {
+    const { error } = await supabaseClient
+      .from("inventory")
+      .delete()
+      .eq("id", id);
+    if (error) console.error("Supabase delete error:", error.message);
+  }
+}
+
+function updateQtyById(shelf, id, newQty) {
+      const product = inventoryData[shelf].find((p) => p.id === id);
+      if (product) {
+        product.qty= newQty;
+        saveToLocalStorage();
+        renderShelves();
+        syncLocalToSupabase();
+      }
+    }
+
+function renderShelves(filterTerm = "") {
+  const container = document.getElementById("shelves");
+  container.innerHTML = "";
+
+  const selectedCabinet = document.getElementById("cabinetSelector").value;
+  const cabinet = cabinets.find(c => c.name === selectedCabinet);
+  if (!cabinet) return;
+
+  cabinet.shelves.forEach(shelf => {
+    const shelfKey = `${cabinet.name}_${shelf}`;
+    let products = inventoryData[shelfKey] || [];
+
+    const sortCriteria = shelfSortState[shelfKey] || "name";
+    products = [...products].sort((a, b) => {
+      if (sortCriteria === "name") return a.name.localeCompare(b.name);
+      if (sortCriteria === "qty") return a.qty - b.qty;
+      return 0;
+    });
+
+    if (filterTerm) {
+      products = products.filter(p =>
+        p.name.toLowerCase().includes(filterTerm.toLowerCase())
+      );
+    }
+
+    const shelfDiv = document.createElement("div");
+    shelfDiv.classList.add("shelf");
+
+    const shelfHeader = document.createElement("h3");
+    shelfHeader.textContent = `${getCabinetDisplayName(cabinet.name)} - ${shelf}`;
+    shelfDiv.appendChild(shelfHeader);
+
+    const controlsDiv = document.createElement("div");
+    controlsDiv.classList.add("shelf-controls");
+    controlsDiv.innerHTML = `
+      <button onclick="sortShelf('${shelfKey}', 'name')">Sort by Name</button>
+      <button onclick="openAddProductModal('${shelfKey}')">+ Add Product</button>
+    `;
+    shelfDiv.appendChild(controlsDiv);
+
+    const productContainer = document.createElement("div");
+    productContainer.classList.add("product-container");
+
+    products.forEach(product => {
+      const card = document.createElement("div");
+      card.classList.add("product");
+      card.innerHTML = `
+        <a href="#" onclick="this.nextElementSibling.click(); return false;">
+          <img src="${product.image || PLACEHOLDER_IMG}" class="product-img" />
+        </a>
+        <input type="file" style="display:none" accept="image/*"
+          onchange="
+            const file = this.files[0];
+            if(file){
+              const reader = new FileReader();
+              reader.onload = function(){
+                changeProductImageById('${shelfKey}', '${product.id}', reader.result);
+              };
+              reader.readAsDataURL(file);
+            }
+          ">    
+        <div class="product-info">
+          <strong ondblclick="editField('${shelfKey}', '${product.id}', 'name', '${product.name}')">
+            ${product.name}
+          </strong>
+          <div ondblclick="editField('${shelfKey}', '${product.id}', 'description', '${product.description || ""}')">
+            ${product.description || "No description"}
+          </div>
+          <div>
+            <span ondblclick="editField('${shelfKey}', '${product.id}', 'qty', '${product.qty || 0}')">
+              Qty: ${product.qty || 0}
+            </span>
+            <span ondblclick="editField('${shelfKey}', '${product.id}', 'unit', '${product.unit || ""}')">
+              ${product.unit || ""}
+            </span>
+          </div>
+          <div class="actions">
+            <button onclick="deleteProductById('${shelfKey}','${product.id}')">Delete</button>
+          </div>
+        </div>
+      `;
+      productContainer.appendChild(card);
+    });
+
+    shelfDiv.appendChild(productContainer);
+    container.appendChild(shelfDiv);
+  });
+}
+
+function sortShelf(shelf, criteria) {
+  if (!inventoryData[shelf]) return;
+  shelfSortState[shelf] = criteria; 
+  inventoryData[shelf].sort((a, b) => {
+    if (criteria === "name") return a.name.localeCompare(b.name);
+    if (criteria === "qty") return a.qty - b.qty;
+    return 0;
+  });
+  saveToLocalStorage();
+  syncLocalToSupabase();
+  renderShelves();
+}
+
+function filterProducts() {
+  const searchTerm = document.getElementById("searchInput").value.trim();
+  renderShelves(searchTerm); 
+}
+
+function clearInventory() {
+      if (confirm("Are you sure you want to clear the entire inventory?")) {
+        inventoryData = {};
+        saveToLocalStorage();
+        renderShelves();
+        syncLocalToSupabase();
+      }
+    }
+
+function editField(shelfKey, productId, field, oldValue) {
+  const el = event.target;
+
+  let input;
+  if (field === "description") {
+    input = document.createElement("textarea");
+    input.rows = 2;
+  } else {
+    input = document.createElement("input");
+    input.type = field === "qty" ? "number" : "text";
+  }
+
+  input.value = oldValue;
+  input.className = "edit-input";
+
+  el.innerHTML = "";
+  el.appendChild(input);
+  input.focus();
+
+  input.addEventListener("keydown", async (e) => {
+    if (e.key === "Enter" && field !== "description") {
+      await saveField(shelfKey, productId, field, input.value, el);
+    }
+  });
+
+  input.addEventListener("blur", async () => {
+    await saveField(shelfKey, productId, field, input.value, el);
+  });
+}
+
+function handleImageChange(event, shelf, id) {
+  const file = event.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = function () {
+    document.getElementById("previewImage").src = reader.result;
+
+    if (id && id !== 'temp') {
+      changeProductImageById(shelf, id, reader.result);
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+function updateUnitById(shelf, id, newUnit) {
+      const product = inventoryData[shelf].find((p) => p.id === id);
+      if (product) {
+        product.unit = newUnit;
+        saveToLocalStorage();
+        renderShelves();
+        syncLocalToSupabase();
+      }
+    }
+
+function changeQty(shelf, id, amount) {
+      const product = inventoryData[shelf].find((p) => p.id === id);
+      if (product) {
+        product.qty = Math.max(0, product.qty + amount);
+        saveToLocalStorage();
+        renderShelves();
+        syncLocalToSupabase();
+      }
+    }
+
+async function changeProductImageById(shelf, id, newImage) {
+  const product = inventoryData[shelf].find(p => p.id === id);
+  if (!product) return;
+
+  product.image = newImage;
+  saveToLocalStorage();
+  renderShelves();
+
+  if (isOnline()) {
+    try {
+      const { data, error } = await supabaseClient
+        .from("inventory")
+        .upsert({
+          id: product.id,    
+          shelf: shelf,
+          name: product.name,
+          qty: product.qty,
+          unit: product.unit,
+          image: product.image,
+          description: product.description || ""
+        }, { onConflict: "id" });
+      if (error) console.error("Supabase image update error:", error.message);
+    } catch (err) {
+      console.error("Error updating image online:", err);
+    }
+  }
+}
+
+async function syncLocalToSupabase() {
+  for (const shelf in inventoryData) {
+    for (const product of inventoryData[shelf]) {
+      const isTemp = product.id.startsWith("temp_");
+
+      const { data, error } = await supabaseClient
+        .from("inventory")
+        .upsert({
+          id: isTemp ? undefined : product.id,
+          shelf: shelf,
+          name: product.name,
+          qty: product.qty,
+          unit: product.unit,
+          image: product.image,
+          description: product.description || ""
+        }, { onConflict: 'id' });
+
+      if (error) console.error("Sync error:", error.message);
+
+      if (isTemp && data && data[0] && data[0].id) {
+        product.id = data[0].id;
+      }
+    }
+  }
+
+  saveToLocalStorage();
+  renderShelves();
+}
+
+async function saveField(shelfKey, productId, field, newValue, el) {
+  const product = inventoryData[shelfKey].find(p => p.id === productId);
+  if (!product) return;
+
+  product[field] = field === "qty" ? parseInt(newValue) || 0 : newValue;
+
+  localStorage.setItem("inventoryData", JSON.stringify(inventoryData));
+
+  try {
+    const { error } = await supabaseClient
+      .from("inventory")
+      .update({ [field]: product[field] })
+      .eq("id", productId);
+
+    if (error) {
+      console.error("Supabase update error:", error.message);
+    }
+  } catch (err) {
+    console.error("Update failed offline:", err);
+  }
+
+  if (field === "qty") {
+    el.innerHTML = `Qty: ${product.qty} ${product.unit || ""}`;
+  } else if (field === "description") {
+    el.innerHTML = product.description || "No description";
+  } else {
+    el.innerHTML = product[field];
+  }
+}
+
+function loadFromLocalStorage() {
+  const storedData = localStorage.getItem("inventoryData");
+  if (storedData) {
+    inventoryData = JSON.parse(storedData);
+  } else {
+    inventoryData = {}; 
+  }
+  
+  const storedSortState = localStorage.getItem("shelfSortState");
+  if (storedSortState) {
+    shelfSortState = JSON.parse(storedSortState);
+  }
+  
+}
+
+function checkLocalStorageSize() {
+      let total = 0;
+      for (let x in localStorage) {
+        if (!localStorage.hasOwnProperty(x)) continue;
+        total += ((localStorage[x].length + x.length) * 2);
+      }
+      console.log("LocalStorage size: " + (total / 1024).toFixed(2) + " KB");
+    }
+
+function exportToExcel() {
+  const rows = [["Shelf", "Product", "Quantity", "Unit"]];
+  Object.keys(inventoryData).forEach((shelf) => {
+    inventoryData[shelf].forEach((product) => {
+      rows.push([shelf, product.name, product.qty, product.unit]);
+    });
+  });
+  let csvContent = "data:text/csv;charset=utf-8," 
+    + rows.map((e) => e.join(",")).join("\n");
+  const a = document.createElement("a");
+  a.href = encodeURI(csvContent);
+  a.download = "inventory.csv";
+  a.click();
+}
+
+window.addEventListener("online", async () => {
+  console.log("Back online! Syncing local data...");
+  await syncLocalToSupabase();
+});
+
+window.onload = async () => {
+  if (navigator.onLine) {
+    await loadSupabaseDataToLocal();  
+    renderShelves();  
+  } else {
+    loadFromLocalStorage();  
+    renderShelves();  
+  }
+};
+
+
+  </script>
+</body>
+</html>
